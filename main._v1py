@@ -1,0 +1,122 @@
+# import os to set API key
+import os
+# import OpenAI as main LLM service
+from langchain.llms import OpenAI
+from langchain.embeddings import OpenAIEmbeddings
+# import langchain textsplitter
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+# bring in streamlit for UI/app interface
+import streamlit as st
+
+# import pdf document loaders
+from langchain.document_loaders import PyPDFLoader
+from PyPDF2 import PdfReader
+
+# import document handler
+from langchain.docstore.document import Document
+# import chroma as the vector store
+from langchain.vectorstores import Chroma
+
+# import vector store stuff
+from langchain.agents.agent_toolkits import(
+    create_vectorstore_agent,
+    VectorStoreToolkit,
+    VectorStoreInfo
+)
+
+# set API key for OpenAI service
+# can sub this out for other LLM providers
+os.environ['OPENAI_API_KEY'] = ''
+
+# create instance of OpenAI LLM and embedding model
+llm = OpenAI(
+    temperature = 0,
+)
+# embed chunks
+embeddings = OpenAIEmbeddings()
+
+
+# create and load pdf loader
+# loader = PyPDFLoader(r'C:\Users\Amirah\Python_Projects\LLM\investmentbanker\Guan Chong\Annual Report 2022-1.pdf')
+
+# prompt templates
+
+# aesthetics of the page
+st.title('🦜🔗 bentobytes DocQA')
+
+# create a document uploader for the user
+file_upload = st.file_uploader("Upload your file:")
+
+# if a file is uploaded
+if file_upload is not None:
+    # swap out manual load with file upload
+    loader = PdfReader(file_upload)
+    # loader = PyPDFLoader(file_upload)
+
+    text = ""
+    for page in loader.pages:
+        text += page.extract_text()
+
+    # text splitter function 
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size = 1000,
+        chunk_overlap = 200,
+        length_function = len
+    )
+    # split pages from pdf into chunks  
+    document_chunks = text_splitter.split_text(text=text)
+    # document_chunks = loader.load_and_split(textsplitter=text_splitter)
+
+    # create a list of Document objects
+    documents = []
+    for chunk in document_chunks:
+        if chunk.strip():  # check if chunk is not empty
+            documents.append(Document(text=chunk))
+
+    st.write(documents)
+
+    # load documents into vector database
+    vectorstore = Chroma.from_documents(
+        documents=documents, 
+        embedding=embeddings, 
+        collection_name='annualreport')
+
+    # create vector store info object - metadata repo?
+    vectorstore_info = VectorStoreInfo(
+        name = 'annual_report',
+        description = 'company annual report',
+        vectorstore = vectorstore
+    )
+
+    # convert the document store into a langchain toolkit
+    toolkit = VectorStoreToolkit(vectorstore_info=vectorstore_info)
+
+    # add the toolkit to and E2E LC
+    agent_executor = create_vectorstore_agent(
+        llm=llm,
+        toolkit=toolkit,
+        verbose=True
+    )
+    st.write('Your file is embedded.')
+
+# create a text input box for the user
+prompt = st.text_input('Input your prompt here:')
+
+# if the user hits enter
+if prompt:
+    # then pass the prompt to the LLM
+    # response = llm(prompt)
+    # swap out raw llm for a document agent
+    response = agent_executor.run(prompt)
+    # and display to the UI
+    st.write(response)
+
+    # with a streamlit expander
+    with st.expander('Document Similarity Search'):
+        # find relevant pages
+        search = vectorstore.similarity_search_with_score(prompt)
+        # write out the first
+        st.write(search[0][0].page_content)
+
+    
+        
